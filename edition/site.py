@@ -101,7 +101,7 @@ def summarize(state, now):
     }
 
 
-def patrol(state, summary):
+def patrol(summary, last):
     """The original Three.js patrol, carrying the latest settled results."""
     records = {}
     for name in NETWORK:
@@ -114,7 +114,7 @@ def patrol(state, summary):
                 found["file"] if matched else "NO_MATCH",
                 (found or {}).get("serial") or 0,
             ]
-    when = words(state["ran"])
+    when = words(last)
 
     def source(path, *changes):
         text = (ROOT / path).read_text(encoding="utf-8")
@@ -163,6 +163,8 @@ def build(data, output, now=None):
     state = read(data / "state.json", None)
     if not state or not any(p["checked"] for p in state["projects"].values()):
         raise ValueError("Record at least one successful check before building the site")
+    # A run that skipped or failed every request must not look like a fresh check.
+    last = max(p["checked"] for p in state["projects"].values() if p["checked"])
     changes = read(data / "changes.json", [])
     topics = read(HERE / "alerts.json", {})
     summary = summarize(state, now)
@@ -184,6 +186,7 @@ def build(data, output, now=None):
         starters=STARTERS,
         topics=topics,
         state=state,
+        last=last,
         summary=summary,
         projects=summary["projects"],
     )
@@ -239,7 +242,7 @@ def build(data, output, now=None):
         shutil.copyfile(ROOT / "app/web/static" / file, assets / file)
     for file in sorted((HERE / "web").iterdir()):
         shutil.copyfile(file, assets / file.name)
-    view, script, style = patrol(state, summary)
+    view, script, style = patrol(summary, last)
     (output / "patrol").mkdir()
     (output / "patrol/index.html").write_text(view, encoding="utf-8")
     (output / "patrol/patrol.js").write_text(script + "\n})();\n", encoding="utf-8")
