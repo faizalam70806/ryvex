@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 import shutil
 import time
 from datetime import UTC, datetime
@@ -17,7 +18,14 @@ ROOT = Path(__file__).resolve().parent.parent
 HERE = ROOT / "edition"
 SITE = "https://faizalam70806.github.io/ryvex/"
 REPO = "https://github.com/faizalam70806/ryvex"
-FONTS = ("SpaceGrotesk-Medium.ttf", "SpaceGrotesk-Bold.ttf", "JetBrainsMono-Regular.ttf")
+FONTS = (
+    "Gabarito.woff2",
+    "SpaceGrotesk-Medium.ttf",
+    "SpaceGrotesk-Bold.ttf",
+    "JetBrainsMono-Regular.ttf",
+)
+# Most Windows computers are x64, so the front page opens there.
+FRONT = "cp315-win_amd64"
 LABELS = {
     "match": "Wheel available",
     "gap": "No wheel",
@@ -72,7 +80,8 @@ def summarize(state, now):
     projects = {}
     for name in PROJECTS:
         entry = state["projects"].get(name)
-        if not entry:
+        # A package joins the site after its first successful check.
+        if not entry or not entry["checked"]:
             continue
         targets = {}
         for target in TARGETS:
@@ -100,6 +109,47 @@ def summarize(state, now):
         "targets": TARGETS,
         "projects": projects,
     }
+
+
+def web(projects):
+    """Lay the results out as a spider's web: a thread per package and a ring per target.
+
+    Newer Python sits further out, x64 outside ARM64. Returns geometry only.
+    """
+    rings = dict(
+        zip(
+            sorted(TARGETS, key=lambda t: (t[:5], t[-5:] == "amd64")), (124, 186, 248, 310), strict=True
+        )
+    )
+    step = math.tau / len(projects)
+
+    def at(radius, turn):
+        return f"{radius * math.sin(turn):.1f} {-radius * math.cos(turn):.1f}"
+
+    # Threads sag towards the middle, so each ring curves in between two packages.
+    drawn = {}
+    for target, radius in rings.items():
+        path = f"M{at(radius, 0)}"
+        for i in range(len(projects)):
+            path += f"Q{at(radius * 0.9, (i + 0.5) * step)} {at(radius, (i + 1) * step)}"
+        drawn[target] = path + "Z"
+    threads = []
+    for i, name in enumerate(projects):
+        turn = i * step
+        degrees = math.degrees(turn)
+        left = turn > math.pi
+        x, y = at(332, turn).split()
+        threads.append(
+            {
+                "name": name,
+                "turn": round(degrees, 2),
+                "end": at(318, turn).split(),
+                "knots": {t: at(r, turn).split() for t, r in rings.items()},
+                "label": f"translate({x} {y}) rotate({degrees + (90 if left else -90):.2f})",
+                "left": left,
+            }
+        )
+    return {"rings": drawn, "threads": threads}
 
 
 def fingerprint(*texts):
@@ -159,7 +209,7 @@ def patrol(summary, last):
         ("No live requests or installations.", "The movement is an animation. Nothing is installed."),
         ("no match in the snapshot", "no settled match in the recorded checks"),
     )
-    style = source("src/style.css", *((f"url({font})", f"url(fonts/{font})") for font in FONTS))
+    style = source("src/style.css", *((f"url({font})", f"url(fonts/{font})") for font in FONTS[1:]))
     return page, script, style + "\n.brand{color:inherit;text-decoration:none}\n"
 
 
@@ -197,6 +247,8 @@ def build(data, output, now=None):
         version=fingerprint(*code),
         summary=summary,
         projects=summary["projects"],
+        web=web(summary["projects"]),
+        front=FRONT,
     )
 
     def page(path, template, **values):
@@ -246,8 +298,6 @@ def build(data, output, now=None):
     for font in FONTS:
         shutil.copyfile(ROOT / "vendor" / font, assets / "fonts" / font)
     shutil.copyfile(ROOT / "vendor/NOTICE.txt", assets / "NOTICE.txt")
-    for file in ("mark.svg",):
-        shutil.copyfile(ROOT / "app/web/static" / file, assets / file)
     for file in sorted((HERE / "web").iterdir()):
         shutil.copyfile(file, assets / file.name)
     view, script, style = patrol(summary, last)
